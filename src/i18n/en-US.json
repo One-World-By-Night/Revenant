@@ -121,6 +121,8 @@
 	"notice.releaseReveal": "A secret was revealed to **{characters}**.",
 	"notice.linkRequest": "**{username}** is waiting to be linked - use `/links` to review it.",
 	"notice.generic": "Something happened ({kind}).",
+	"notice.staffChannelMissing": "Beyond Elysium has a staff notice for {gameName} that I could not post, because that server has no staff channel set. Use `/settings` and choose a `staff_channel` to receive staff notices. Until then they are not posted anywhere. You will get this message at most once a week.",
+	"notice.staffChannelUnreachable": "Beyond Elysium has a staff notice for {gameName} that I could not post, because I can't post in the staff channel set for that server. Use `/settings` to choose a `staff_channel` I can write in. You will get this message at most once a week.",
 	"challenge.noActiveCharacter": "You have no active character. Run `/character` first.",
 	"challenge.cannotBeYourself": "You can't name yourself for this - a single Discord account can only ever throw as one side.",
 	"challenge.opponentNoActiveCharacter": "{username} has no linked active character yet.",
