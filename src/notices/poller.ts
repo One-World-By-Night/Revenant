@@ -7,7 +7,7 @@ import { fetchNotices, ackNotices } from '../be/notices.js';
 import { fetchApprovedLinksForRouting } from '../be/rooms.js';
 import { resolveDestination } from './route.js';
 import { formatNotice } from '../render/notices.js';
-import { resolveLocale } from '../i18n/index.js';
+import { resolveLocale, t, type Locale } from '../i18n/index.js';
 import type { Connection } from '../be/temporaryState.js';
 
 const DEFAULT_POLL_SECONDS = 30;
@@ -18,6 +18,8 @@ export interface ConnectionRow {
 	secret_enc: Buffer;
 	rest_root: string;
 	game_slug: string;
+	game_name: string;
+	connected_by: string;
 }
 
 async function deliver(client: Client, channelId: string, text: string): Promise<boolean> {
@@ -48,6 +50,42 @@ export async function claimNotice(pool: Pool, guildId: string, noticeId: number)
 		[guildId, noticeId]
 	);
 	return rowCount === 1;
+}
+
+/**
+ * Records that a guild is being told its staff notices have nowhere to go, at most once a week. True when this call
+ * recorded it; false when the guild was told within the last week.
+ */
+export async function claimStaffWarning(pool: Pool, guildId: string): Promise<boolean> {
+	const { rowCount } = await pool.query(
+		`INSERT INTO guild_settings (guild_id, staff_notice_warned_at) VALUES ($1, now())
+		 ON CONFLICT (guild_id) DO UPDATE SET staff_notice_warned_at = now()
+		 WHERE guild_settings.staff_notice_warned_at IS NULL
+		    OR guild_settings.staff_notice_warned_at < now() - interval '7 days'`,
+		[guildId]
+	);
+	return rowCount === 1;
+}
+
+/**
+ * Logs a staff notice that could not be posted and, at most once a week per guild, sends a direct message to whoever
+ * connected the chronicle saying why: no staff channel is set, or the one set cannot be posted in.
+ */
+async function warnStaffNoticeDropped(
+	client: Client,
+	pool: Pool,
+	logger: Logger,
+	row: ConnectionRow,
+	locale: Locale,
+	reason: 'missing' | 'unreachable',
+	noticeId: number
+): Promise<void> {
+	logger.warn({ guildId: row.guild_id, noticeId, reason }, 'staff notice dropped: no staff channel to post it in');
+	if (!(await claimStaffWarning(pool, row.guild_id))) {
+		return;
+	}
+	const key = reason === 'missing' ? 'notice.staffChannelMissing' : 'notice.staffChannelUnreachable';
+	await deliverDm(client, row.connected_by, t(locale, key, { gameName: row.game_name }));
 }
 
 /**
@@ -89,8 +127,9 @@ export async function pollGuild(client: Client, pool: Pool, config: Config, logg
 			} else if (destination.kind === 'dm') {
 				await deliverDm(client, destination.discordUserId, text);
 			} else if (destination.kind === 'staff') {
-				if (staffChannelId) {
-					await deliver(client, staffChannelId, text);
+				const posted = staffChannelId ? await deliver(client, staffChannelId, text) : false;
+				if (!posted) {
+					await warnStaffNoticeDropped(client, pool, logger, row, locale, staffChannelId ? 'unreachable' : 'missing', notice.id);
 				}
 			}
 		} catch (error) {
@@ -113,7 +152,9 @@ export function startNoticePoller(client: Client, pool: Pool, config: Config, lo
 
 	setInterval(() => {
 		pool
-			.query<ConnectionRow>('SELECT guild_id, be_connection_id, secret_enc, rest_root, game_slug FROM connections')
+			.query<ConnectionRow>(
+				'SELECT guild_id, be_connection_id, secret_enc, rest_root, game_slug, game_name, connected_by FROM connections'
+			)
 			.then(async ({ rows }) => {
 				for (const row of rows) {
 					if (inFlight.has(row.guild_id)) {

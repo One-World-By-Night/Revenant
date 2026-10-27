@@ -54,6 +54,7 @@ describe('runMigrations', () => {
 		'005_posting.sql',
 		'006_rooms.sql',
 		'007_delivered_notices.sql',
+		'008_staff_notice_warning.sql',
 	];
 
 	it('records every applied migration', async () => {
