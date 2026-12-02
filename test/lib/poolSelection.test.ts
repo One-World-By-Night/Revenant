@@ -22,6 +22,16 @@ describe('resolvePoolSelection', () => {
 		expect(resolvePoolSelection([BLOOD, WILLPOWER], poolOptionValue(WILLPOWER))).toEqual({ kind: 'ok', pool: WILLPOWER });
 	});
 
+	it('finds a pool by its name typed out instead of picked', () => {
+		expect(resolvePoolSelection([BLOOD, WILLPOWER], 'blood')).toEqual({ kind: 'ok', pool: BLOOD });
+		expect(resolvePoolSelection([BLOOD, WILLPOWER], ' Willpower ')).toEqual({ kind: 'ok', pool: WILLPOWER });
+	});
+
+	it('does not guess when the typed name matches two pools', () => {
+		const other: DiscoveredPool = { blockSlug: 'vampire-virtues', poolName: 'Blood', permanent: 1, temporary: 1 };
+		expect(resolvePoolSelection([BLOOD, other], 'blood')).toEqual({ kind: 'notFound' });
+	});
+
 	it('is notFound when the named option value matches none of the character\'s pools', () => {
 		expect(resolvePoolSelection([BLOOD], 'some-other-block:Gnosis')).toEqual({ kind: 'notFound' });
 	});

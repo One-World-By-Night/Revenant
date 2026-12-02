@@ -26,3 +26,17 @@ describe('createTtlCache', () => {
 		expect(cache.get('a', 1400)).toBe('second');
 	});
 });
+
+describe('delete', () => {
+	it('forgets a value before it expires', () => {
+		const cache = createTtlCache<string>(1000);
+		cache.set('a', 'value', 0);
+		cache.delete('a');
+		expect(cache.get('a', 1)).toBeUndefined();
+	});
+
+	it('does nothing for a key never set', () => {
+		const cache = createTtlCache<string>(1000);
+		expect(() => cache.delete('missing')).not.toThrow();
+	});
+});

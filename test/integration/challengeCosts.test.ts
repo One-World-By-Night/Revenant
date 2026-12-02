@@ -65,6 +65,12 @@ $defender_character_id = (int) \\BeyondElysium\\Models\\Character::create( [
 	'wp_user_id' => $defender_user_id,
 ] );
 
+foreach ( [ $challenger_character_id, $defender_character_id ] as $held_id ) {
+	\\BeyondElysium\\Models\\Character::update_sheet_data( $held_id, [
+		'vampire-abilities' => [ [ 'name' => 'Brawl', 'count' => 3 ], [ 'name' => 'Melee', 'count' => 3 ], [ 'name' => 'Occult', 'count' => 3 ] ],
+	] );
+}
+
 $link = \\BeyondElysium\\Models\\Discord_Link::start_or_renew( $game_id, '${CHALLENGER_DISCORD_ID}', 'it-challenger-discord' );
 \\BeyondElysium\\Models\\Discord_Link::confirm( \\BeyondElysium\\Models\\Discord_Link::find( $link['link_id'] ), $challenger_user_id, [ $challenger_character_id ], true );
 $defender_link = \\BeyondElysium\\Models\\Discord_Link::start_or_renew( $game_id, '${DEFENDER_DISCORD_ID}', 'it-defender-discord' );

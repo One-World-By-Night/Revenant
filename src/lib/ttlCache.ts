@@ -1,6 +1,7 @@
 export interface TtlCache<V> {
 	get(key: string, now?: number): V | undefined;
 	set(key: string, value: V, now?: number): void;
+	delete(key: string): void;
 }
 
 /**
@@ -20,6 +21,9 @@ export function createTtlCache<V>(ttlMs: number): TtlCache<V> {
 		},
 		set(key: string, value: V, now: number = Date.now()): void {
 			store.set(key, { value, expiresAt: now + ttlMs });
+		},
+		delete(key: string): void {
+			store.delete(key);
 		},
 	};
 }

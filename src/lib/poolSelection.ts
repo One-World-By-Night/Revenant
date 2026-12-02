@@ -1,9 +1,9 @@
 import type { DiscoveredPool } from '../be/temporaryState.js';
 
-export type PoolSelection =
-	| { kind: 'ok'; pool: DiscoveredPool }
+export type PoolSelection<T extends DiscoveredPool = DiscoveredPool> =
+	| { kind: 'ok'; pool: T }
 	| { kind: 'none' }
-	| { kind: 'ambiguous'; pools: DiscoveredPool[] }
+	| { kind: 'ambiguous'; pools: T[] }
 	| { kind: 'notFound' };
 
 /**
@@ -14,8 +14,16 @@ export function poolOptionValue(pool: DiscoveredPool): string {
 	return `${pool.blockSlug}:${pool.poolName}`;
 }
 
-function findByOptionValue(pools: DiscoveredPool[], value: string): DiscoveredPool | undefined {
-	return pools.find((pool) => poolOptionValue(pool) === value);
+function findByOptionValue<T extends DiscoveredPool>(pools: T[], value: string): T | undefined {
+	const chosen = pools.find((pool) => poolOptionValue(pool) === value);
+	if (chosen) {
+		return chosen;
+	}
+	const typed = value.trim().toLowerCase();
+	const named = pools.filter(
+		(pool) => pool.poolName.toLowerCase() === typed || (pool as { label?: string }).label?.toLowerCase() === typed
+	);
+	return named.length === 1 ? named[0] : undefined;
 }
 
 /**
@@ -31,7 +39,7 @@ export function matchingPools(pools: DiscoveredPool[], query: string): Discovere
  * is given; otherwise the character's only pool when it holds exactly one; `none` when it holds
  * none at all; `ambiguous` when it holds several and none was named.
  */
-export function resolvePoolSelection(pools: DiscoveredPool[], optionValue: string | null): PoolSelection {
+export function resolvePoolSelection<T extends DiscoveredPool>(pools: T[], optionValue: string | null): PoolSelection<T> {
 	if (optionValue !== null) {
 		const pool = findByOptionValue(pools, optionValue);
 		return pool ? { kind: 'ok', pool } : { kind: 'notFound' };

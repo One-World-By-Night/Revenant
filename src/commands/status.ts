@@ -4,7 +4,8 @@ import { matchingCharacters, activeCharacterId, type LinkedCharacter } from './c
 import { callBe, BeApiError } from '../be/client.js';
 import { decrypt } from '../crypto/secretBox.js';
 import { t, resolveLocale } from '../i18n/index.js';
-import { discoverPools, readWounds, readNightLosses, fetchCharacterRaw } from '../be/temporaryState.js';
+import { loadPlayState } from '../be/play.js';
+import { beErrorMessage } from './beErrors.js';
 import { buildStatusEmbed } from '../render/status.js';
 
 interface ConnectionRow {
@@ -125,27 +126,24 @@ export const statusCommand = {
 		}
 
 		try {
-			const character = await fetchCharacterRaw(connection, secret, interaction.user.id, characterId);
-			const pools = discoverPools(character.sheet_data);
-			const wounds = readWounds(character.sheet_data);
-			const losses = readNightLosses(character.sheet_data);
-			const embed = buildStatusEmbed(locale, character.name, pools, wounds, losses);
-			await interaction.editReply({ embeds: [embed] });
+			const state = await loadPlayState(
+				{ connection, secret, discordUserId: interaction.user.id, characterId },
+				{ fresh: true }
+			);
+			await interaction.editReply({ embeds: [buildStatusEmbed(locale, state)] });
 		} catch (error) {
-			if (error instanceof BeApiError && error.kind === 'user_not_linked') {
-				await interaction.editReply(t(locale, 'shared.userNotLinked'));
-				return;
-			}
-			if (error instanceof BeApiError && error.httpStatus === 403) {
-				await interaction.editReply(t(locale, 'sheet.forbidden'));
-				return;
-			}
-			if (error instanceof BeApiError && error.httpStatus === 404) {
-				await interaction.editReply(t(locale, 'sheet.characterNotFound'));
-				return;
+			if (error instanceof BeApiError && error.kind === 'route_error' && error.beCode !== 'rest_no_route') {
+				if (error.httpStatus === 403) {
+					await interaction.editReply(t(locale, 'sheet.forbidden'));
+					return;
+				}
+				if (error.httpStatus === 404) {
+					await interaction.editReply(t(locale, 'sheet.characterNotFound'));
+					return;
+				}
 			}
 			context.logger.warn({ guildId, error: error instanceof Error ? error.message : String(error) }, '/status failed');
-			await interaction.editReply(t(locale, 'shared.unreachable'));
+			await interaction.editReply(beErrorMessage(locale, error));
 		}
 	},
 };

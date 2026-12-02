@@ -1,33 +1,57 @@
 import { SlashCommandBuilder, MessageFlags, type ChatInputCommandInteraction, type AutocompleteInteraction } from 'discord.js';
 import type { BotCommand, CommandContext } from './registry.js';
 import { activeCharacterId, matchingCharacters, type LinkedCharacter } from './character.js';
-import { callBe, BeApiError } from '../be/client.js';
+import { beErrorMessage } from './beErrors.js';
+import { callBe } from '../be/client.js';
 import { decrypt } from '../crypto/secretBox.js';
 import { t, resolveLocale, type Locale } from '../i18n/index.js';
-import { discoverPools, fetchCharacterRaw, adjustPool, wasClamped, type DiscoveredPool, type PoolAdjustResult } from '../be/temporaryState.js';
-import { resolvePoolSelection, matchingPools, poolOptionValue } from '../lib/poolSelection.js';
+import { adjustPool, wasClamped, type PoolAdjustResult } from '../be/temporaryState.js';
+import { forgetPlayState, loadPlayState, spendPermanentPoint, type PermanentSpendResult, type PlayContext, type PoolKind } from '../be/play.js';
+import { resolvePoolSelection } from '../lib/poolSelection.js';
+import { permanentPools, playablePools, poolChoices } from '../lib/playChoices.js';
 
-interface ConnectionRow {
+export interface ConnectionRow {
 	be_connection_id: number;
 	secret_enc: Buffer;
 	rest_root: string;
 	game_slug: string;
 }
 
-interface LookupResponse {
+export interface LookupResponse {
 	characters: LinkedCharacter[];
 }
 
 /**
- * The reply for a successful spend or regain: the pool's new temporary rating over its permanent
- * one, with a note when BE's own `[0, permanent]` clamp kept it from moving the full amount.
+ * The reply for a successful spend or regain: the pool's new temporary rating over its permanent one, with a note when
+ * BE's own clamp kept it from moving the full amount. A pool that builds up has no permanent rating to be held to, so
+ * it reads as a count.
  */
-export function formatPoolReply(locale: Locale, poolName: string, before: number, result: PoolAdjustResult, delta: number): string {
+export function formatPoolReply(
+	locale: Locale,
+	poolName: string,
+	before: number,
+	result: PoolAdjustResult,
+	delta: number,
+	kind: PoolKind = 'ordinary'
+): string {
+	if (kind === 'accumulates') {
+		return t(locale, 'pool.buildResult', { pool: poolName, temporary: result.temporary });
+	}
 	const base = t(locale, 'pool.result', { pool: poolName, temporary: result.temporary, permanent: result.permanent });
 	return wasClamped(before, delta, result.temporary) ? base + t(locale, 'pool.clampedNote', { pool: poolName }) : base;
 }
 
-async function loadConnection(context: CommandContext, guildId: string): Promise<ConnectionRow | null> {
+/**
+ * The reply for a permanent spend: the rating it came down to, or the change a Storyteller has to approve first.
+ */
+export function formatPermanentReply(locale: Locale, poolName: string, result: PermanentSpendResult): string {
+	if (result.waiting) {
+		return t(locale, 'pool.permanentWaiting', { pool: poolName, change: result.change_id });
+	}
+	return t(locale, 'pool.permanentDone', { pool: poolName, permanent: result.permanent });
+}
+
+export async function loadConnection(context: CommandContext, guildId: string): Promise<ConnectionRow | null> {
 	const { rows } = await context.pool.query<ConnectionRow>(
 		'SELECT be_connection_id, secret_enc, rest_root, game_slug FROM connections WHERE guild_id = $1',
 		[guildId]
@@ -35,7 +59,7 @@ async function loadConnection(context: CommandContext, guildId: string): Promise
 	return rows[0] ?? null;
 }
 
-async function fetchLinkedCharacters(connection: ConnectionRow, secret: Buffer, discordUserId: string): Promise<LookupResponse> {
+export async function fetchLinkedCharacters(connection: ConnectionRow, secret: Buffer, discordUserId: string): Promise<LookupResponse> {
 	return callBe<LookupResponse>(connection.rest_root, {
 		method: 'GET',
 		route: `/be/v1/${connection.game_slug}/bot/links/${discordUserId}`,
@@ -43,7 +67,7 @@ async function fetchLinkedCharacters(connection: ConnectionRow, secret: Buffer, 
 	});
 }
 
-async function resolveCharacterId(
+export async function resolveCharacterId(
 	context: CommandContext,
 	interaction: ChatInputCommandInteraction | AutocompleteInteraction,
 	characterOption: string | null
@@ -54,14 +78,13 @@ async function resolveCharacterId(
 	return activeCharacterId(context, interaction);
 }
 
-async function poolsForCharacter(connection: ConnectionRow, secret: Buffer, discordUserId: string, characterId: number): Promise<DiscoveredPool[]> {
-	const character = await fetchCharacterRaw(connection, secret, discordUserId, characterId);
-	return discoverPools(character.sheet_data);
+export function playContext(connection: ConnectionRow, secret: Buffer, discordUserId: string, characterId: number): PlayContext {
+	return { connection, secret, discordUserId, characterId };
 }
 
 /**
- * Builds `/spend` or `/regain`: identical in every way except the sign the amount is applied with,
- * the command's own name and description, and its default reason.
+ * Builds `/spend` or `/regain`: identical in every way except the sign the amount is applied with, the command's own
+ * name and description, its default reason and whether it can spend a permanent point.
  */
 export function createPoolAdjustCommand(options: {
 	name: string;
@@ -69,39 +92,53 @@ export function createPoolAdjustCommand(options: {
 	descriptionPtBr: string;
 	sign: 1 | -1;
 	defaultReason: string;
+	allowPermanent?: boolean;
 }): BotCommand {
+	const builder = new SlashCommandBuilder()
+		.setName(options.name)
+		.setDescription(options.description)
+		.setDescriptionLocalizations({ 'pt-BR': options.descriptionPtBr })
+		.addStringOption((option) =>
+			option
+				.setName('pool')
+				.setDescription('Which pool - leave out when your character holds only one')
+				.setDescriptionLocalizations({ 'pt-BR': 'Qual reserva - deixe vazio se seu personagem só tem uma' })
+				.setAutocomplete(true)
+		)
+		.addIntegerOption((option) =>
+			option
+				.setName('amount')
+				.setDescription('How many points (default 1)')
+				.setDescriptionLocalizations({ 'pt-BR': 'Quantos pontos (padrão 1)' })
+				.setMinValue(1)
+		);
+	if (options.allowPermanent) {
+		builder.addBooleanOption((option) =>
+			option
+				.setName('permanent')
+				.setDescription('Spend a permanent point instead - for the pools the books spend that way, such as Willpower')
+				.setDescriptionLocalizations({
+					'pt-BR': 'Gasta um ponto permanente - para as reservas que os livros gastam assim, como Força de Vontade',
+				})
+		);
+	}
+	builder
+		.addStringOption((option) =>
+			option
+				.setName('character')
+				.setDescription('The character (defaults to your active character)')
+				.setDescriptionLocalizations({ 'pt-BR': 'O personagem (o padrão é seu personagem ativo)' })
+				.setAutocomplete(true)
+		)
+		.addStringOption((option) =>
+			option
+				.setName('reason')
+				.setDescription('Why - shown on the chronicle site')
+				.setDescriptionLocalizations({ 'pt-BR': 'Por quê - aparece no site da crônica' })
+		);
+
 	return {
-		data: new SlashCommandBuilder()
-			.setName(options.name)
-			.setDescription(options.description)
-			.setDescriptionLocalizations({ 'pt-BR': options.descriptionPtBr })
-			.addStringOption((option) =>
-				option
-					.setName('pool')
-					.setDescription('Which pool - leave out when your character holds only one')
-					.setDescriptionLocalizations({ 'pt-BR': 'Qual reserva - deixe vazio se seu personagem só tem uma' })
-					.setAutocomplete(true)
-			)
-			.addIntegerOption((option) =>
-				option
-					.setName('amount')
-					.setDescription('How many points (default 1)')
-					.setDescriptionLocalizations({ 'pt-BR': 'Quantos pontos (padrão 1)' })
-					.setMinValue(1)
-			)
-			.addStringOption((option) =>
-				option
-					.setName('character')
-					.setDescription('The character (defaults to your active character)')
-					.setDescriptionLocalizations({ 'pt-BR': 'O personagem (o padrão é seu personagem ativo)' })
-					.setAutocomplete(true)
-			)
-			.addStringOption((option) =>
-				option
-					.setName('reason')
-					.setDescription('Why - shown on the chronicle site')
-					.setDescriptionLocalizations({ 'pt-BR': 'Por quê - aparece no site da crônica' })
-			) as SlashCommandBuilder,
+		data: builder as SlashCommandBuilder,
 
 		async autocomplete(interaction: AutocompleteInteraction, context: CommandContext): Promise<void> {
 			if (!interaction.inGuild() || !interaction.guildId) {
@@ -115,6 +152,7 @@ export function createPoolAdjustCommand(options: {
 			}
 			const secret = decrypt(connection.secret_enc, context.config.secretKey);
 			const focused = interaction.options.getFocused(true);
+			const locale = resolveLocale(interaction.locale);
 
 			try {
 				if (focused.name === 'character') {
@@ -131,9 +169,9 @@ export function createPoolAdjustCommand(options: {
 						await interaction.respond([]);
 						return;
 					}
-					const pools = await poolsForCharacter(connection, secret, interaction.user.id, characterId);
-					const matches = matchingPools(pools, focused.value);
-					await interaction.respond(matches.map((pool) => ({ name: pool.poolName, value: poolOptionValue(pool) })));
+					const state = await loadPlayState(playContext(connection, secret, interaction.user.id, characterId));
+					const pools = options.allowPermanent && interaction.options.getBoolean('permanent') ? permanentPools(state) : playablePools(state);
+					await interaction.respond(poolChoices(pools, focused.value, locale));
 					return;
 				}
 
@@ -159,7 +197,8 @@ export function createPoolAdjustCommand(options: {
 			const characterOption = interaction.options.getString('character');
 			const poolOption = interaction.options.getString('pool');
 			const amount = interaction.options.getInteger('amount') ?? 1;
-			const reason = interaction.options.getString('reason') ?? options.defaultReason;
+			const permanent = options.allowPermanent === true && interaction.options.getBoolean('permanent') === true;
+			const reason = interaction.options.getString('reason') ?? (permanent ? 'Spent a permanent point in play' : options.defaultReason);
 
 			await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 			const secret = decrypt(connection.secret_enc, context.config.secretKey);
@@ -181,23 +220,26 @@ export function createPoolAdjustCommand(options: {
 				return;
 			}
 			const characterName = lookup.characters.find((character) => character.id === characterId)?.name ?? '';
+			const ctx = playContext(connection, secret, interaction.user.id, characterId);
 
-			let pools: DiscoveredPool[];
+			if (permanent && amount > 1) {
+				await interaction.editReply(t(locale, 'pool.permanentOne'));
+				return;
+			}
+
+			let pools;
 			try {
-				pools = await poolsForCharacter(connection, secret, interaction.user.id, characterId);
+				const state = await loadPlayState(ctx, { fresh: true });
+				pools = permanent ? permanentPools(state) : playablePools(state);
 			} catch (error) {
-				if (error instanceof BeApiError && error.kind === 'user_not_linked') {
-					await interaction.editReply(t(locale, 'shared.userNotLinked'));
-					return;
-				}
 				context.logger.warn({ guildId, error: error instanceof Error ? error.message : String(error) }, `/${options.name} failed`);
-				await interaction.editReply(t(locale, 'shared.unreachable'));
+				await interaction.editReply(beErrorMessage(locale, error));
 				return;
 			}
 
 			const selection = resolvePoolSelection(pools, poolOption);
 			if (selection.kind === 'none') {
-				await interaction.editReply(t(locale, 'pool.none', { character: characterName }));
+				await interaction.editReply(t(locale, permanent ? 'pool.permanentNone' : 'pool.none', { character: characterName }));
 				return;
 			}
 			if (selection.kind === 'notFound') {
@@ -206,20 +248,27 @@ export function createPoolAdjustCommand(options: {
 			}
 			if (selection.kind === 'ambiguous') {
 				await interaction.editReply(
-					t(locale, 'pool.ambiguous', { character: characterName, pools: selection.pools.map((pool) => pool.poolName).join(', ') })
+					t(locale, 'pool.ambiguous', { character: characterName, pools: selection.pools.map((pool) => pool.label).join(', ') })
 				);
 				return;
 			}
 
 			const { pool } = selection;
-			const delta = options.sign * amount;
 
 			try {
+				if (permanent) {
+					const result = await spendPermanentPoint(ctx, pool.blockSlug, pool.poolName, reason);
+					forgetPlayState(ctx);
+					await interaction.editReply(formatPermanentReply(locale, pool.label, result));
+					return;
+				}
+				const delta = options.sign * amount;
 				const result = await adjustPool(connection, secret, interaction.user.id, characterId, pool.blockSlug, pool.poolName, delta, reason);
-				await interaction.editReply(formatPoolReply(locale, pool.poolName, pool.temporary, result, delta));
+				forgetPlayState(ctx);
+				await interaction.editReply(formatPoolReply(locale, pool.label, pool.temporary, result, delta, pool.kind));
 			} catch (error) {
 				context.logger.warn({ guildId, error: error instanceof Error ? error.message : String(error) }, `/${options.name} failed`);
-				await interaction.editReply(t(locale, 'shared.unreachable'));
+				await interaction.editReply(beErrorMessage(locale, error));
 			}
 		},
 	};

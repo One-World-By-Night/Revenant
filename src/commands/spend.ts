@@ -6,4 +6,5 @@ export const spendCommand = createPoolAdjustCommand({
 	descriptionPtBr: 'Gasta um ponto de uma reserva temporária - Sangue, Força de Vontade, e afins',
 	sign: -1,
 	defaultReason: 'Spent in play',
+	allowPermanent: true,
 });
