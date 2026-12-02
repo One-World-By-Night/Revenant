@@ -2,6 +2,7 @@ import { SlashCommandBuilder, MessageFlags, type ChatInputCommandInteraction, ty
 import type { BotCommand, CommandContext } from './registry.js';
 import { matchingCharacters, activeCharacterId, type LinkedCharacter } from './character.js';
 import { callBe, BeApiError } from '../be/client.js';
+import { beErrorMessage } from './beErrors.js';
 import { decrypt } from '../crypto/secretBox.js';
 import { t, resolveLocale, type Locale } from '../i18n/index.js';
 import { takeWound, healWound, type Wounds, type WoundType } from '../be/temporaryState.js';
@@ -214,7 +215,7 @@ export function createWoundHealCommand(options: {
 					return;
 				}
 				context.logger.warn({ guildId, error: error instanceof Error ? error.message : String(error) }, `/${options.name} failed`);
-				await interaction.editReply(t(locale, 'shared.unreachable'));
+				await interaction.editReply(beErrorMessage(locale, error));
 			}
 		},
 	};

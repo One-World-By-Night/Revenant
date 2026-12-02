@@ -42,11 +42,13 @@ One bot serves every chronicle. One Discord server connects to one chronicle.
 
 | Command | Who | What it does |
 | --- | --- | --- |
-| `/spend pool:<name>`, `/regain pool:<name>` | A linked player | Spends or regains a point of a temporary pool, logged automatically |
+| `/spend pool:<name>`, `/regain pool:<name>` | A linked player | Spends or regains a point of a temporary pool, logged automatically. A pool that builds up (Paradox, Banality) goes up with `/regain`; a pool with no temporary points is not offered |
+| `/spend pool:<name> permanent:true` | A linked player | Spends one permanent point of a pool its books spend that way, such as Willpower; it can wait for a Storyteller |
+| `/lose item:<name> amount:<n>`, `/putback item:<name> amount:<n>` | A linked player | Spends a point of a Trait or a level of an Ability tonight, or puts one back; the choices come from the character's sheet |
 | `/wound type:<bashing\|lethal\|aggravated> amount:<n> armor:<n>` | A linked player | Takes damage, with the armor part logged separately |
 | `/heal type:<...> amount:<n>` | A linked player | Heals damage by type |
-| `/status` | A linked player | Pools, health, and tonight's losses |
-| `/night open`, `/night close` | Storytellers | Opens or closes the session; closing restores lost Traits and expended Abilities |
+| `/status` | A linked player | Pools, health, what was spent tonight, XP and what waits for a Storyteller |
+| `/night open`, `/night close` | Storytellers | Opens or closes the session; closing restores pools, lost Traits and expended Abilities |
 
 ### Challenges
 

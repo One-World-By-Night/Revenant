@@ -15,6 +15,7 @@ import { spendCommand } from './spend.js';
 import { regainCommand } from './regain.js';
 import { woundCommand } from './wound.js';
 import { healCommand } from './heal.js';
+import { loseCommand, putBackCommand } from './nightLoss.js';
 import { statusCommand } from './status.js';
 import { nightCommand } from './night.js';
 import { challengeCommand } from './challenge.js';
@@ -58,6 +59,8 @@ export const commands: BotCommand[] = [
 	regainCommand,
 	woundCommand,
 	healCommand,
+	loseCommand,
+	putBackCommand,
 	statusCommand,
 	nightCommand,
 	challengeCommand,
