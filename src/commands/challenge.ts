@@ -44,7 +44,7 @@ import {
 	type Category,
 	type ChallengeState,
 } from '../challenges/engine.js';
-import { applyCosts, type CostTarget, type TraitLocation } from '../challenges/costs.js';
+import { applyCosts, describeUnapplied, type CostTarget, type TraitLocation } from '../challenges/costs.js';
 import type { Connection } from '../be/temporaryState.js';
 
 const TERMS_MODAL_ID = 'challenge:terms';
@@ -442,7 +442,10 @@ export async function runChallengeFlow(interaction: ChatInputCommandInteraction,
 				traitLocations,
 				abilityLocations,
 			};
-			const applied = await applyCosts(beConnection, secret, outcome, target);
+			const { applied, unapplied } = await applyCosts(beConnection, secret, outcome, target);
+			if (unapplied.length > 0) {
+				context.logger.warn({ guildId, challengeId: challenge.id, unapplied }, 'challenge costs not charged');
+			}
 			for (const cost of applied) {
 				const payload = { ...cost.payload, side: cost.side, ...(cost.noCharacter ? { noCharacter: true } : {}) };
 				await recordCost(context.pool, challenge.id, cost.kind, payload, null);
@@ -458,9 +461,10 @@ export async function runChallengeFlow(interaction: ChatInputCommandInteraction,
 							category: t(locale, CATEGORY_LABEL_KEY[category]),
 						});
 			const lostTraits = outcome.lostTraits.join(', ') || '—';
+			const notCharged = describeUnapplied(locale, unapplied);
 			await message
 				.edit({
-					content: `${t(locale, 'challenge.posted', { challenger: challengerActive!.name, defender: defenderName, category: t(locale, CATEGORY_LABEL_KEY[category]), conditions, traits: terms.appropriateTraits })}\n\n${resultText}\n${t(locale, 'challenge.costsApplied', { loserName: outcome.loser === 'both' ? `${challengerActive!.name} / ${defenderName}` : outcome.loser === 'defender' ? defenderName : challengerActive!.name, traits: lostTraits })}`,
+					content: `${t(locale, 'challenge.posted', { challenger: challengerActive!.name, defender: defenderName, category: t(locale, CATEGORY_LABEL_KEY[category]), conditions, traits: terms.appropriateTraits })}\n\n${resultText}\n${t(locale, 'challenge.costsApplied', { loserName: outcome.loser === 'both' ? `${challengerActive!.name} / ${defenderName}` : outcome.loser === 'defender' ? defenderName : challengerActive!.name, traits: lostTraits })}${notCharged === '' ? '' : `\n${notCharged}`}`,
 					components: [],
 				})
 				.catch(() => undefined);

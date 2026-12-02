@@ -146,7 +146,7 @@ foreach ( [ 'it-challenge-challenger', 'it-challenge-defender' ] as $login ) {
 
 	it("reversing one lost Trait preserves a different challenge's own loss recorded the same night", async () => {
 		await applyCosts(connection, secret, { loser: 'defender', lostTraits: ['Melee'], expendedAbilities: [] }, target());
-		const applied = await applyCosts(connection, secret, { loser: 'defender', lostTraits: ['Brawl'], expendedAbilities: [] }, target());
+		const { applied } = await applyCosts(connection, secret, { loser: 'defender', lostTraits: ['Brawl'], expendedAbilities: [] }, target());
 
 		await reverseCost(connection, secret, applied[0]!, target(), 'Correcting a scoring mistake');
 
@@ -154,5 +154,23 @@ foreach ( [ 'it-challenge-challenger', 'it-challenge-defender' ] as $login ) {
 		const losses = readNightLosses(character.sheet_data);
 		expect(losses.lost_traits.map((t) => t.name)).toContain('Melee');
 		expect(losses.lost_traits.map((t) => t.name)).not.toContain('Brawl');
+	});
+
+	it('finds a claimed Ability on the real sheet when it was given no section, and charges one level', async () => {
+		const unplaced: CostTarget = { ...target(), traitLocations: [], abilityLocations: [{ trait: 'occult', blockSlug: '' }] };
+		const { applied, unapplied } = await applyCosts(connection, secret, { loser: 'defender', lostTraits: [], expendedAbilities: ['occult'] }, unplaced);
+
+		expect(unapplied).toEqual([]);
+		expect(applied[0]).toMatchObject({ side: 'defender', kind: 'ability_expended', payload: { ability: 'Occult', blockSlug: 'vampire-abilities' } });
+		const character = await fetchCharacterRaw(connection, secret, DEFENDER_DISCORD_ID, defenderCharacterId);
+		expect(readNightLosses(character.sheet_data).expended_abilities.map((ability) => ability.name)).toContain('Occult');
+	});
+
+	it('reports a claimed Trait that is not on the sheet instead of throwing', async () => {
+		const unplaced: CostTarget = { ...target(), traitLocations: [{ trait: 'Graceful', blockSlug: '' }] };
+		const result = await applyCosts(connection, secret, { loser: 'defender', lostTraits: ['Graceful'], expendedAbilities: [] }, unplaced);
+
+		expect(result.applied).toEqual([]);
+		expect(result.unapplied).toEqual([{ side: 'defender', kind: 'trait_lost', name: 'Graceful', reason: 'not_held' }]);
 	});
 });
