@@ -6,7 +6,7 @@ import { fetchCharacterRaw, readNightLosses, readWounds } from '../../src/be/tem
 import { applyCosts, reverseCost, type CostTarget } from '../../src/challenges/costs.js';
 import type { Outcome } from '../../src/challenges/engine.js';
 
-const WP_PATH = '/Users/greghacke/owbn/_localwp';
+const WP_PATH = '/Users/greghacke/owbn/_sandboxes/_localwp';
 const WP_CLI = '/opt/homebrew/Cellar/wp-cli/2.12.0/bin/wp';
 const SITE = 'http://localhost:8910';
 const SLUG = 'revenant-it-challenge-costs';

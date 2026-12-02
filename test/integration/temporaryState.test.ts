@@ -13,7 +13,7 @@ import {
 	SessionAlreadyExistsError,
 } from '../../src/be/temporaryState.js';
 
-const WP_PATH = '/Users/greghacke/owbn/_localwp';
+const WP_PATH = '/Users/greghacke/owbn/_sandboxes/_localwp';
 const WP_CLI = '/opt/homebrew/Cellar/wp-cli/2.12.0/bin/wp';
 const SITE = 'http://localhost:8910';
 const SLUG = 'revenant-it-temporary-state';
